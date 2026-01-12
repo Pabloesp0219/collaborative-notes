@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Collaborative Notes</title>
+    <link rel="stylesheet" href="/static/css/style.css" />
+  </head>
+  <body>
+    <div class="container">
+      <h1>Collaborative Notes</h1>
+      <div class="editor-container">
+        <textarea id="editor" placeholder="Start typing..."></textarea>
+      </div>
+      <div class="status-bar">
+        <div id="connection-status">Disconnected</div>
+        <div id="collaborators">
+          <span class="collaborator-count">0</span> other users editing
+        </div>
+      </div>
+      <div class="instructions">
+        <p>
+          Open this page in another browser window to see real-time
+          collaboration.
+        </p>
+      </div>
+    </div>
+
+    <script>
+      document.addEventListener("DOMContentLoaded", () => {
+        const editor = document.getElementById("editor");
+        const statusElement = document.getElementById("connection-status");
+        const collaboratorCount = document.querySelector(".collaborator-count");
+
+        let socket;
+        let isConnected = false;
+        let ignoreNextUpdate = false;
+        let updateTimer = null;
+
+        // Connect to WebSocket server
+        function connectWebSocket() {
+          // Determine WebSocket URL based on page protocol
+          const protocol =
+            window.location.protocol === "https:" ? "wss:" : "ws:";
+          const wsUrl = `${protocol}//${window.location.host}/ws`;
+
+          socket = new WebSocket(wsUrl);
+
+          socket.onopen = () => {
+            console.log("WebSocket connected");
+            statusElement.textContent = "Connected";
+            statusElement.className = "status-connected";
+            isConnected = true;
+          };
+
+          socket.onclose = () => {
+            console.log("WebSocket disconnected");
+            statusElement.textContent = "Disconnected";
+            statusElement.className = "status-disconnected";
+            isConnected = false;
+
+            // Try to reconnect after delay
+            setTimeout(connectWebSocket, 3000);
+          };
+
+          socket.onerror = (error) => {
+            console.error("WebSocket error:", error);
+            statusElement.textContent = "Error";
+            statusElement.className = "status-error";
+          };
+
+          socket.onmessage = (event) => {
+            const message = JSON.parse(event.data);
+
+            if (message.type === "init") {
+              // Initial document state
+              editor.value = message.text;
+            } else if (message.type === "update") {
+              // Update from another client
+              if (!ignoreNextUpdate) {
+                // Remember cursor position
+                const start = editor.selectionStart;
+                const end = editor.selectionEnd;
+
+                // Update text
+                editor.value = message.text;
+
+                // Restore cursor position if possible
+                try {
+                  editor.setSelectionRange(start, end);
+                } catch (e) {
+                  // Handle edge cases where cursor position is invalid
+                  console.error("Could not restore selection:", e);
+                }
+
+                // Visual feedback - flash the editor
+                editor.classList.add("remote-change");
+                setTimeout(() => {
+                  editor.classList.remove("remote-change");
+                }, 300);
+              } else {
+                ignoreNextUpdate = false;
+              }
+            } else if (message.type === "count") {
+              // Update collaborator count
+              collaboratorCount.textContent = message.count;
+            }
+          };
+        }
+
+        // Send changes with debouncing to reduce traffic
+        function sendTextChange() {
+          if (isConnected) {
+            const message = {
+              type: "change",
+              text: editor.value,
+            };
+
+            socket.send(JSON.stringify(message));
+            ignoreNextUpdate = true;
+          }
+        }
+
+        // Setup event listeners
+        editor.addEventListener("input", () => {
+          // Debounce updates to avoid overwhelming the server
+          if (updateTimer) clearTimeout(updateTimer);
+          updateTimer = setTimeout(sendTextChange, 100);
+        });
+
+        // Initial connection
+        connectWebSocket();
+      });
+    </script>
+  </body>
+</html>
